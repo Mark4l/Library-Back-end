@@ -13,7 +13,8 @@ CORS(app)
 
 
 db = mysql.connector.connect(
-    host=os.getenv("DB_HOST", "mysql"),
+    host=os.getenv("DB_HOST", "127.0.0.1"),
+    port=3307,
     user=os.getenv("DB_USER", "markuser"),
     password=os.getenv("DB_PASSWORD", "Adeyoola01"),
     database=os.getenv("DB_NAME", "library_db")
@@ -79,6 +80,7 @@ def add_book():
 
 @app.route("/books/<int:book_id>", methods=['PUT'])
 def update_book(book_id):
+
     if not request.json:
         return jsonify({"error": "Book must be JSON"}), 400
     
@@ -115,6 +117,95 @@ def get_all_books():
     cursor.execute("SELECT * FROM books")
     books = cursor.fetchall()
     return jsonify({"books": books}), 200
+
+
+
+@app.route("/borrow", methods=["POST"])
+def borrow_book():
+    if not request.is_json:
+        return jsonify({"error": "Request must be JSON"}), 400
+
+    data = request.get_json()
+    book_id = data.get("book_id")
+    borrower_name = data.get("borrower_name")
+
+    if not book_id or not borrower_name:
+        return jsonify({"error": "book_id and borrower_name are required"}), 400
+
+    
+    cursor.execute("SELECT is_available FROM books WHERE id = %s", (book_id,))
+    book = cursor.fetchone()
+
+    if not book:
+        return jsonify({"error": "Book not found"}), 404
+
+    if not book["is_available"]:
+        return jsonify({"error": "Book is already borrowed"}), 409
+
+    now = datetime.now(timezone.utc)
+
+   
+    cursor.execute("""
+        INSERT INTO borrows (book_id, borrower_name, borrowed_at)
+        VALUES (%s, %s, %s)
+    """, (book_id, borrower_name, now))
+
+    
+    cursor.execute(
+        "UPDATE books SET is_available = FALSE WHERE id = %s",
+        (book_id,)
+    )
+
+    db.commit()
+
+    return jsonify({"message": "Book borrowed successfully"}), 200
+
+
+@app.route("/return", methods=["POST"])
+def return_book():
+
+    if not request.is_json:
+        return jsonify({"error": "Request must be JSON"}), 400
+
+    data = request.get_json()
+    book_id = data.get("book_id")
+    borrower_name = data.get("borrower_name")
+
+    if not book_id or not borrower_name:
+        return jsonify({"error": "book_id and borrower_name are required"}), 400
+
+    
+    cursor.execute("""
+        SELECT id FROM borrows
+        WHERE book_id = %s 
+        AND borrower_name = %s 
+        AND returned_at IS NULL
+    """, (book_id, borrower_name))
+
+    borrow_record = cursor.fetchone()
+
+    if not borrow_record:
+        return jsonify({"error": "No active borrowing found"}), 404
+
+    now = datetime.now(timezone.utc)
+
+    
+    cursor.execute(
+        "UPDATE borrows SET returned_at = %s WHERE id = %s",
+        (now, borrow_record["id"])
+    )
+
+    
+    cursor.execute(
+        "UPDATE books SET is_available = TRUE WHERE id = %s",
+        (book_id,)
+    )
+
+    db.commit()
+
+    return jsonify({"message": "Book returned successfully"}), 200
+
+
 
 
 @app.route('/books/search', methods=['GET'])
